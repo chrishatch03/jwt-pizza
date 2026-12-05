@@ -31,11 +31,11 @@ All times are UTC.
 
 - _22:39:10_ - Service revision `20261204.223910` goes live and begins calling the factory with the restored vendor credential.
 - _22:41:33_ - First failed order observed: `500 "Failed to fulfill order at factory"` (factory returning "chaos monkey").
-- _22:42:36_ - Sustained failing traffic confirms 100% order failure; alert enters Pending.
-- _22:44:04_ - "Pizza service server errors" alert transitions to **Firing**.
+- _22:42:00_ - 5xx crosses threshold; alert enters Pending (Normal → Pending).
+- _22:44:00_ - "Pizza service server errors" alert transitions to **Firing** (Pending → Alerting; evaluated 5xx = 100).
 - _22:44:34_ - On-call follows the factory remediation link (`followLinkToEndChaos`); factory responds *"Problem resolved. Pizza is back on the menu!"*
 - _22:45:00_ - Orders return 200 through both the factory directly and the service; impact ends.
-- _~22:49_ - Alert clears back to Normal as the 5-minute error window rolls off.
+- _22:54:00_ - Alert returns to Normal (Alerting → Normal) once the 5-minute error window rolls off.
 
 ## Response
 
