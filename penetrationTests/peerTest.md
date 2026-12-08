@@ -75,7 +75,7 @@
 
 ### Peer 2 (Aaron Earl) — attacks on own deployment
 
-_Aaron Earl shared his deployment URL (which enabled Peer 1's five peer attacks below) but did not complete his portion of the joint report before submission. His self-attack records are his responsibility and are intentionally left blank._
+_Aaron Earl participated in the exercise — he shared his URL (enabling Peer 1's five peer attacks below) and ran his own pentest against Peer 1's deployment (documented under Peer attacks). However, he did not submit his written self-attack records for this joint report before the submission deadline, so this subsection is left blank._
 
 ---
 
@@ -147,7 +147,21 @@ _Aaron Earl shared his deployment URL (which enabled Peer 1's five peer attacks 
 
 ### Peer 2 (Aaron Earl) → Peer 1's (Chris's) deployment
 
-_No peer attacks were recorded against Chris's deployment; Aaron did not perform or document attacks before submission (intentionally left blank)._
+Aaron did not submit his own attack records, so the following is reconstructed from
+**Peer 1's defender-side telemetry** (Grafana logs + alerting), which confirms a peer
+attack did take place.
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-07 (14:16–14:31 UTC) |
+| Target | `https://pizza-service.geniuses.click` |
+| Classification | Identification & Authentication Failures / reconnaissance |
+| Severity | 1 |
+| Description | A scripted penetration run hit the deployment from pentest accounts (`p1-`, `pv-`, `esc-`, `pa-mxddad98@pentest.local`). Observed in the service logs: 4× `POST /api/auth` (account registration, 200), 12× `PUT /api/auth` login probes (404), one successful login (200), `GET /api/user/me` (200), and a `PUT /api/user/10` account-modification probe (200). Request bursts at 14:16 and 14:30 UTC drove the **"Active users" alert into Alerting at 14:31 UTC** (recovered 14:36). The account prefixes indicate intended price (`pv`) and privilege-escalation (`esc`) tests. No data loss or privilege escalation was observed on the defender side. |
+| Images | _(defender-side log evidence; see alert-state history and `type="http"` logs for 2026-12-07 14:16–14:31 UTC)_ |
+| Corrections | The order-pricing and verbose-error issues from Peer 1's self attacks remain the priority fixes; the auth probing itself was correctly rejected (login attempts returned 404/failed). |
+
+_Note: these are observations of Aaron's attack from Peer 1's monitoring, not Aaron's own write-up._
 
 ---
 
@@ -189,8 +203,10 @@ signing (RS256) would keep the signing key off every verifying service.
 
 ### Peer star rating
 
-**Aaron Earl — ⭐⭐⭐.** He responded and provided his JWT Pizza URL, so his site was
-available and Peer 1 was able to conduct and document all five peer attacks against it.
-However, he did not attack Peer 1's deployment or contribute his half of the report before
-submission, so the higher tiers (peer attacked your site / significant hardening effort)
-were not met.
+**Aaron Earl — ⭐⭐⭐⭐.** He responded and provided his URL (site available for attack),
+and he **did attack Peer 1's deployment** — confirmed in Peer 1's Grafana telemetry on
+2026-12-07 (14:16–14:31 UTC), a pentest run that triggered the "Active users" alert at
+14:31 UTC (see the "Aaron → Chris" section above). The fifth star ("significant effort to
+both harden their website and attack yours") is not met: all five of Peer 1's peer attacks
+succeeded against Aaron's deployment, so his site was not hardened. Aaron also did not
+submit his own half of the joint report before the submission deadline.
