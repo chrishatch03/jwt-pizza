@@ -1,212 +1,384 @@
-# 🍕 JWT Pizza Penetration Test Report
+# JWT Pizza Penetration Test Report
 
-**Peer 1:** Chris Hatch — https://pizza.geniuses.click / https://pizza-service.geniuses.click
-**Peer 2:** Aaron Earl — https://pizza.pizzeriaaaronearl.click / https://pizza-service.pizzeriaaaronearl.click
+**Peer 1**
+Christopher Hatch — https://pizza.geniuses.click · https://pizza-service.geniuses.click
 
-**Severity scale (0–4):** 0 Unsuccessful · 1 Low (config/non-critical data) · 2 Medium (credentials stolen, minor perf/feature loss) · 3 High (admin escalation, significant data/perf) · 4 Critical (app down/unusable).
+**Peer 2**
+Aaron Earl — https://pizza.pizzeriaaaronearl.click · https://pizza-service.pizzeriaaaronearl.click
+
+**Dates**
+Self: 2026-12-05 · Peer: 2026-12-07, retested 2026-12-08 · Peer-reported fixes: 2026-12-09
+
+**Severity scale (0–4):** 0 Unsuccessful · 1 Low (config / non-critical data) · 2 Medium (credentials stolen, minor perf/feature loss) · 3 High (admin escalation, significant data/perf) · 4 Critical (app down / unusable).
 
 ---
 
-## Self attacks
+## Self attacks — Christopher Hatch
 
-### Peer 1 (Chris Hatch) — attacks on own deployment
+Target: `pizza-service.geniuses.click`. Found interactively in Burp Suite (Proxy → Repeater → Decoder); evidence PNGs in `images/` are reproducible `curl` captures of the same attacks (`$TOKEN` shown as a variable, factory JWTs redacted).
 
-> Vulnerabilities were found interactively in Burp Suite (Proxy → Repeater → Decoder); the evidence PNGs are clean, reproducible `curl` captures of the same attacks (`$TOKEN` shown as a variable, factory JWTs redacted).
-
-#### Attack 1 — Client-controlled price (free pizza)
+### 1. Client-controlled price → free pizza
 
 | Item | Result |
 | --- | --- |
 | Date | 2026-12-05 |
-| Target | `POST https://pizza-service.geniuses.click/api/order` |
-| Classification | Broken Access Control / Insecure Design (CWE-602) |
+| Target | `POST .../api/order` |
+| Classification | A04:2021 Insecure Design / A01 Broken Access Control (CWE-602) |
 | Severity | 2 |
-| Description | Captured a diner order in Burp Proxy → Repeater and changed item `price` from `0.05` to `0`. Server returned `200 OK` and fulfilled the order (factory `jwt` returned, order id 1853). The backend trusts the client-supplied price and never validates it against the menu for the given `menuId`. |
+| Description | Captured a diner order and set item `price` to `0`. Server returned `200 OK`, fulfilled the order and returned a factory `jwt`. The backend trusts the client `price` and never checks it against the menu for the given `menuId`. |
 | Images | ![price zero](images/attack1-price-zero.png) |
-| Corrections | Look up each item's price server-side from the menu by `menuId`; compute the total on the server and ignore/validate any client-supplied `price`. |
+| Corrections | Look up each item's price server-side by `menuId`, compute the total on the server, ignore the client `price`. Fixed 2026-12-08. |
 
-#### Attack 2 — Negative price accepted (self-credit)
+```
+price:0 -> 200, order 1853, total $0.00, factory jwt issued | after fix -> 200 but price forced to 0.0042
+```
+
+### 2. Negative price accepted → self-credit
 
 | Item | Result |
 | --- | --- |
 | Date | 2026-12-05 |
-| Target | `POST https://pizza-service.geniuses.click/api/order` |
-| Classification | Insecure Design (business-logic, CWE-602) |
+| Target | `POST .../api/order` |
+| Classification | A04:2021 Insecure Design (business logic, CWE-602) |
 | Severity | 2 |
-| Description | Escalation of Attack 1: set `price` to `-0.05`. Server again returned `200 OK` and accepted the order (id 1854). No sign/lower-bound check, so a diner can book negative-total orders. |
+| Description | Escalation of attack 1: set `price` to `-0.05`. Server returned `200 OK` and accepted the order. No sign / lower-bound check on the total. |
 | Images | ![negative price](images/attack2-price-negative.png) |
-| Corrections | Same server-side price lookup; additionally reject any order whose computed total is not strictly positive. |
+| Corrections | Same server-side price lookup; computed total must be strictly positive. Fixed 2026-12-08. |
 
-#### Attack 3 — Forgeable HS256 auth token / readable claims
+```
+price:-0.05 -> 200, order 1854, total -$0.05 | after fix -> price forced to 0.0042
+```
+
+### 3. Forgeable HS256 auth token / readable claims
 
 | Item | Result |
 | --- | --- |
 | Date | 2026-12-05 |
-| Target | Auth tokens from `POST https://pizza-service.geniuses.click/api/auth` |
-| Classification | Cryptographic Failures (CWE-347) |
+| Target | Tokens from `POST .../api/auth` |
+| Classification | A02:2021 Cryptographic Failures (CWE-347) |
 | Severity | 3 |
-| Description | Decoded the diner JWT in Burp Decoder: payload is Base64 (signed, not encrypted) exposing `email`, `id`, and `roles`; header shows `alg: HS256` (symmetric). All auth integrity rests on `JWT_SECRET` secrecy — anyone with the secret can forge `roles:[{"role":"admin"}]` for full admin takeover. |
+| Description | Decoded the diner JWT in Burp Decoder: header `alg: HS256` (symmetric), payload Base64 (signed, not encrypted) exposing `email`, `id`, `roles`. Integrity rests entirely on `JWT_SECRET`; anyone with the secret can forge `roles:[{"role":"admin"}]` for full admin takeover. |
 | Images | ![jwt decode](images/attack3-jwt-decode.png) |
-| Corrections | Prefer asymmetric signing (RS256) so the signing key never leaves the server; keep token TTLs short; never expose the secret (see Attack 4). |
+| Corrections | Prefer asymmetric signing (RS256) so the key never leaves the server; short TTLs; never expose the secret (see attack 4). HS256 pinned on verify 2026-12-09; RS256 migration still open. |
 
-#### Attack 4 — Credentials exposed via CI/CD artifacts
+```
+header {"alg":"HS256"} | payload keys = name,email,roles,id,iat (no exp)
+```
+
+### 4. Credentials exposed via CI/CD artifacts
 
 | Item | Result |
 | --- | --- |
 | Date | 2026-12-05 (artifacts dated 2026-10-29) |
-| Target | GitHub Actions workflow artifacts, `chrishatch03/jwt-pizza-service` (public repo) |
-| Classification | Software and Data Integrity Failures (CWE-798) |
+| Target | GitHub Actions artifacts, `chrishatch03/jwt-pizza-service` (public) |
+| Classification | A08:2021 Software and Data Integrity Failures (CWE-798) |
 | Severity | 3 |
-| Description | A deploy step (`cp -r src/* dist`) shipped the live `config.js` into publicly downloadable workflow artifacts, exposing `JWT_SECRET` and `FACTORY_API_KEY`. With the secret an attacker forges admin tokens (see Attack 3); with the factory key they call the pizza factory directly as this vendor. |
+| Description | A deploy step (`cp -r src/* dist`) shipped the live `config.js` into publicly downloadable workflow artifacts, exposing `JWT_SECRET` and `FACTORY_API_KEY`. With the secret an attacker forges admin tokens (attack 3); with the factory key they call the pizza factory directly as this vendor. |
 | Images | ![leaked artifact](images/attack4-ci-leak.png) |
-| Corrections | Removed `config.js` from the `dist` build, deleted the five leaked artifacts, and rotated both `JWT_SECRET` and `FACTORY_API_KEY`. (Completed.) |
+| Corrections | Removed `config.js` from the `dist` build, deleted the five leaked artifacts, rotated both `JWT_SECRET` and `FACTORY_API_KEY`. Completed. |
 
-#### Attack 5 — Verbose error / stack-trace leakage
+```
+unzip dist-artifact.zip -> dist/config.js with JWT_SECRET + FACTORY_API_KEY present
+```
+
+### 5. Verbose error / stack-trace leakage
 
 | Item | Result |
 | --- | --- |
 | Date | 2026-12-05 |
-| Target | `https://pizza-service.geniuses.click` error responses |
-| Classification | Security Misconfiguration |
+| Target | `.../api/order` error responses |
+| Classification | A05:2021 Security Misconfiguration |
 | Severity | 1 |
-| Description | Triggering errors (403 on a protected route; empty-body `POST /api/order`) returns a full stack trace exposing server file paths under `/usr/src/app` and the internals of the `mysql2` driver (`.../mysql2/lib/base/connection.js:858`) via a raw bind-parameter error. Reveals framework, paths, and data layer to an attacker. |
+| Description | Malformed requests (empty-body `POST /api/order`) returned a full stack trace exposing server file paths under `/usr/src/app` and the `mysql2` driver internals via a raw bind-parameter error. |
 | Images | ![stack trace](images/attack5-stacktrace.png) |
-| Corrections | Add a global error handler that logs details server-side but returns a generic, sanitized message in production; never return stack traces to clients. |
+| Corrections | Global error handler logs details server-side but returns a generic message in production; never return stack traces. Fixed 2026-12-08. |
 
-### Peer 2 (Aaron Earl) — attacks on own deployment
-
-_Aaron Earl participated in the exercise — he shared his URL (enabling Peer 1's five peer attacks below) and ran his own pentest against Peer 1's deployment (documented under Peer attacks). However, he did not submit his written self-attack records for this joint report before the submission deadline, so this subsection is left blank._
+```
+POST {} -> 500 "Bind parameters must not contain undefined..." + stack /usr/src/app/... | after fix -> 400 clean, no stack
+```
 
 ---
 
-## Peer attacks
+## Self attacks — Aaron Earl
 
-### Peer 1 (Chris Hatch) → Aaron Earl's deployment
+Target: `pizza-service.pizzeriaaaronearl.click`. All corrections committed in `7f843aa`.
 
-> Run on 2026-12-07 against `https://pizza-service.pizzeriaaaronearl.click` using a throwaway diner account (`pentest+<ts>@example.com`). Evidence PNGs are in `images/peer-attack*.png` (terminal transcript of each curl + real response; `$TOKEN` shown as a variable and factory JWTs redacted — no secrets).
-
-#### Attack 1 — Client-controlled price (free pizza)
+### 1. SQL injection → account takeover
 
 | Item | Result |
 | --- | --- |
-| Date | 2026-12-07 |
-| Target | `POST https://pizza-service.pizzeriaaaronearl.click/api/order` |
-| Classification | Broken Access Control / Insecure Design (CWE-602) |
-| Severity | 2 |
-| Description | Registered a diner, then posted an order for menu item 2 (Pepperoni, menu price 0.0042) with `price:0`. Server returned `200 OK`, fulfilled the order (id **381**, total **$0**) and returned a factory `jwt`. Backend trusts the client-supplied `price` and never checks it against the menu. |
-| Images | `images/peer-attack1-free.png` (terminal) |
-| Corrections | Look up each item price server-side by `menuId`; compute the total on the server, ignore client `price`. |
+| Date | 2026-12-05 |
+| Target | `PUT .../api/user/:id` |
+| Classification | A03:2021 Injection |
+| Severity | 4 |
+| Description | `PUT /api/user/:id` interpolated `name`/`email` into `UPDATE user SET ...`. Injecting `x', password='<hash>' WHERE id=69 -- ` into `name` overwrote a victim account's password; login with the injected password then succeeded. |
+| Images | Evidence below |
+| Corrections | Parameterized `UPDATE` with a column whitelist (`7f843aa`). |
 
-#### Attack 2 — Forgeable HS256 token / readable claims
+```
+injection -> 200 | victim login with injected password -> 200 | old password -> 404
+```
+
+### 2. Unauthenticated franchise deletion
 
 | Item | Result |
 | --- | --- |
-| Date | 2026-12-07 |
-| Target | Auth tokens from `POST https://pizza-service.pizzeriaaaronearl.click/api/auth` |
-| Classification | Cryptographic Failures (CWE-347) |
+| Date | 2026-12-05 |
+| Target | `DELETE .../api/franchise/:id` |
+| Classification | A01:2021 Broken Access Control |
 | Severity | 3 |
-| Description | Decoded the diner JWT: header `alg:HS256` (symmetric), payload Base64 (signed, not encrypted) exposing `email`, `id`, and `roles`. Integrity depends entirely on `JWT_SECRET` secrecy; anyone with the secret can forge an admin token for full takeover. |
-| Images | `images/peer-attack2-jwt.png` |
-| Corrections | Use asymmetric signing (RS256) so the key never leaves the server; keep TTLs short; never leak the secret. |
+| Description | `DELETE /api/franchise/:id` had no auth middleware or role check. Tested with id 999999 so no data was lost. |
+| Images | Evidence below |
+| Corrections | Requires token + `admin` role (`7f843aa`). |
 
-#### Attack 3 — Negative price accepted
+```
+no token -> 200 {"message":"franchise deleted"} | after fix -> 401
+```
+
+### 3. SQL injection via `limit`
 
 | Item | Result |
 | --- | --- |
-| Date | 2026-12-07 |
-| Target | `POST https://pizza-service.pizzeriaaaronearl.click/api/order` |
-| Classification | Insecure Design (business logic, CWE-602) |
+| Date | 2026-12-05 |
+| Target | `GET .../api/franchise?limit=` |
+| Classification | A03:2021 Injection |
 | Severity | 2 |
-| Description | Escalation of Attack 1: set `price:-5`. Server returned `200 OK` and accepted the order (id **382**, total **-$5**). No sign/lower-bound check on order totals. |
-| Images | `images/peer-attack3-negative.png` |
-| Corrections | Server-side price lookup plus a check that the computed total is strictly positive. |
+| Description | Query-string `limit` was concatenated into `LIMIT ${limit + 1}`; `limit=abc` produced `LIMIT abc1` and a SQL error. |
+| Images | Evidence below |
+| Corrections | `normalizePage()` clamps page/limit to integers 1–100 (`7f843aa`). |
 
-#### Attack 4 — Open API documentation / endpoint enumeration
+```
+?limit=abc -> 500 "Undeclared variable: abc1" | after fix -> 200
+```
+
+### 4. JWTs never expire
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-05 |
+| Target | Auth tokens |
+| Classification | A07:2021 Authentication Failures |
+| Severity | 2 |
+| Description | `jwt.sign` had no `expiresIn`; decoded tokens contained no `exp`, so a leaked token stayed valid indefinitely. |
+| Images | Evidence below |
+| Corrections | `expiresIn: '1h'`, HS256 pinned on verify (`7f843aa`). |
+
+```
+JWT keys = name,email,roles,id,iat | exp = MISSING
+```
+
+### 5. No login throttling
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-05 |
+| Target | `PUT .../api/auth` |
+| Classification | A07:2021 Authentication Failures |
+| Severity | 2 |
+| Description | Twelve consecutive wrong passwords were all processed with no delay or lockout, allowing online guessing at full rate. |
+| Images | Evidence below |
+| Corrections | 10 failures per email+IP per 15 min, then 429 (`7f843aa`). |
+
+```
+12 failed logins -> 404 x12, no 429
+```
+
+_Additional (fixed `7f843aa`): `/api/docs` exposed the RDS hostname, error bodies returned stack traces, and CORS reflected any origin with credentials — A05:2021, severity 1._
+
+---
+
+## Peer attacks — Christopher Hatch on Aaron Earl
+
+Target: `pizza-service.pizzeriaaaronearl.click`. Run 2026-12-07 with a throwaway diner (`*@example.com`); evidence PNGs in `images/peer-attack*.png`.
+
+### 1. Client-controlled price → free pizza
 
 | Item | Result |
 | --- | --- |
 | Date | 2026-12-07 |
-| Target | `GET https://pizza-service.pizzeriaaaronearl.click/api/docs` |
-| Classification | Security Misconfiguration |
-| Severity | 1 |
-| Description | `/api/docs` is public and returns the complete endpoint map, including the admin/ops `/api/chaos` (POST/DELETE) routes. Gives an attacker a free blueprint of the attack surface without authentication. |
-| Images | `images/peer-attack4-docs.png` |
-| Corrections | Gate `/api/docs` behind auth (or disable in production); do not advertise privileged routes publicly. |
+| Target | `POST .../api/order` |
+| Classification | A04:2021 Insecure Design / A01 Broken Access Control (CWE-602) |
+| Severity | 2 |
+| Description | Ordered menu item 2 (menu price 0.0042) with `price:0`. Server returned `200 OK`, fulfilled the order and returned a factory `jwt`. Backend trusts the client price. |
+| Images | ![free](images/peer-attack1-free.png) |
+| Corrections | Server-side price lookup by `menuId`; ignore client price. (Aaron to fix.) |
 
-#### Attack 5 — Verbose DB error on malformed input
+```
+price:0 -> 200, order 381, total $0.00, factory jwt issued
+```
+
+### 2. Forgeable HS256 token / readable claims
 
 | Item | Result |
 | --- | --- |
 | Date | 2026-12-07 |
-| Target | `POST https://pizza-service.pizzeriaaaronearl.click/api/order` |
-| Classification | Security Misconfiguration |
-| Severity | 1 |
-| Description | An empty or bad-typed order body returns `500` with the raw driver message `Bind parameters must not contain undefined...`, disclosing the `mysql2` data layer and that input reaches a query unvalidated. |
-| Images | `images/peer-attack5-500.png` |
-| Corrections | Validate request bodies before the DB call; add a global error handler that returns a generic message and logs details server-side only. |
+| Target | Tokens from `POST .../api/auth` |
+| Classification | A02:2021 Cryptographic Failures (CWE-347) |
+| Severity | 3 |
+| Description | Header `alg:HS256` (symmetric); payload Base64 exposing `email`, `id`, `roles`. Integrity depends entirely on `JWT_SECRET` secrecy. |
+| Images | ![jwt](images/peer-attack2-jwt.png) |
+| Corrections | Asymmetric signing (RS256); short TTLs. (Aaron to fix.) |
 
-### Peer 2 (Aaron Earl) → Peer 1's (Chris's) deployment
+```
+header {"alg":"HS256"} | payload email/roles/id readable
+```
 
-Aaron did not submit his own attack records, so the following is reconstructed from
-**Peer 1's defender-side telemetry** (Grafana logs + alerting), which confirms a peer
-attack did take place.
+### 3. Negative price accepted
 
 | Item | Result |
 | --- | --- |
-| Date | 2026-12-07 (14:16–14:31 UTC) |
-| Target | `https://pizza-service.geniuses.click` |
-| Classification | Identification & Authentication Failures / reconnaissance |
-| Severity | 1 |
-| Description | A scripted penetration run hit the deployment from pentest accounts (`p1-`, `pv-`, `esc-`, `pa-mxddad98@pentest.local`). Observed in the service logs: 4× `POST /api/auth` (account registration, 200), 12× `PUT /api/auth` login probes (404), one successful login (200), `GET /api/user/me` (200), and a `PUT /api/user/10` account-modification probe (200). Request bursts at 14:16 and 14:30 UTC drove the **"Active users" alert into Alerting at 14:31 UTC** (recovered 14:36). The account prefixes indicate intended price (`pv`) and privilege-escalation (`esc`) tests. No data loss or privilege escalation was observed on the defender side. |
-| Images | _(defender-side log evidence; see alert-state history and `type="http"` logs for 2026-12-07 14:16–14:31 UTC)_ |
-| Corrections | The order-pricing and verbose-error issues from Peer 1's self attacks remain the priority fixes; the auth probing itself was correctly rejected (login attempts returned 404/failed). |
+| Date | 2026-12-07 |
+| Target | `POST .../api/order` |
+| Classification | A04:2021 Insecure Design (CWE-602) |
+| Severity | 2 |
+| Description | Escalation of attack 1: `price:-5`. Server returned `200 OK` and accepted the order. No lower-bound / sign check. |
+| Images | ![negative](images/peer-attack3-negative.png) |
+| Corrections | Server-side price lookup; total must be strictly positive. (Aaron to fix.) |
 
-_Note: these are observations of Aaron's attack from Peer 1's monitoring, not Aaron's own write-up._
+```
+price:-5 -> 200, order 382, total -$5.00
+```
+
+### 4. Open API documentation / endpoint enumeration
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-07 |
+| Target | `GET .../api/docs` |
+| Classification | A05:2021 Security Misconfiguration |
+| Severity | 1 |
+| Description | `/api/docs` is public and returns the full endpoint map, including the admin/ops `/api/chaos` (POST/DELETE) routes — a free blueprint of the attack surface with no auth. |
+| Images | ![docs](images/peer-attack4-docs.png) |
+| Corrections | Gate `/api/docs` behind auth or disable in production. (Aaron to fix.) |
+
+```
+GET /api/docs -> 200, full endpoint list incl. /api/chaos POST/DELETE
+```
+
+### 5. Verbose DB error on malformed input
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-07 |
+| Target | `POST .../api/order` |
+| Classification | A05:2021 Security Misconfiguration |
+| Severity | 1 |
+| Description | An empty/bad-typed order body returns `500` with the raw `mysql2` bind-parameter message, disclosing the data layer and that input reaches a query unvalidated. |
+| Images | ![500](images/peer-attack5-500.png) |
+| Corrections | Validate bodies before the DB call; generic error message, log server-side only. (Aaron to fix.) |
+
+```
+POST {} -> 500 "Bind parameters must not contain undefined..."
+```
+
+---
+
+## Peer attacks — Aaron Earl on Christopher Hatch
+
+Target: `pizza-service.geniuses.click` (version `20261204.223910`). Run 2026-12-07, retested 2026-12-08. Independently corroborated in Peer 1's telemetry: the burst drove the "Active users" alert into Alerting at 14:31 UTC on 2026-12-07.
+
+### 1. Default administrator credentials
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-07 |
+| Target | `PUT .../api/auth` |
+| Classification | A07:2021 Authentication Failures |
+| Severity | 3 |
+| Description | The seeded admin still used its default password. `a@jwt.com` / `admin` returned a token with `role: admin`, granting full control with no prior access. |
+| Images | Evidence below |
+| Corrections | Default admin seed no longer uses a known password; live admin credential rotated (Peer 1, 2026-12-09). |
+
+```
+PUT /api/auth {a@jwt.com, admin} -> 200, roles [{"role":"admin"}] (still true 2026-12-08) | after fix -> 404
+```
+
+### 2. SQL injection → account takeover
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-07 |
+| Target | `PUT .../api/user/:id` |
+| Classification | A03:2021 Injection |
+| Severity | 4 |
+| Description | Same interpolated `UPDATE` as Aaron's self-attack 1. Injection into `name` changed a second account's password, which then authenticated successfully. |
+| Images | Evidence below |
+| Corrections | Parameterized `UPDATE` with column whitelist (Peer 1, commit `10e3e0a`). |
+
+```
+injection -> 200 | victim login with attacker password -> 200 (user 17) | after fix -> name stored literally, no takeover
+```
+
+### 3. Unauthenticated franchise deletion
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-07 |
+| Target | `DELETE .../api/franchise/:id` |
+| Classification | A01:2021 Broken Access Control |
+| Severity | 3 |
+| Description | Anonymous `DELETE /api/franchise/999999` returned success. Non-existent id used to avoid data loss. |
+| Images | Evidence below |
+| Corrections | Requires token + `admin` role (Peer 1, commit `10e3e0a`). |
+
+```
+no token -> 200 {"message":"franchise deleted"} (still true 2026-12-08) | after fix -> 401
+```
+
+### 4. No login throttling
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-07 |
+| Target | `PUT .../api/auth` |
+| Classification | A07:2021 Authentication Failures |
+| Severity | 2 |
+| Description | Twelve consecutive wrong passwords processed with no 429, delay, or lockout. |
+| Images | Evidence below |
+| Corrections | 10 failures per email+IP / 15 min, then 429 (Peer 1, commit `10e3e0a`). |
+
+```
+12 failed logins -> 404 x12, no 429 | after fix -> 404 x10 then 429
+```
+
+### 5. JWTs never expire
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-07 |
+| Target | Auth tokens |
+| Classification | A07:2021 Authentication Failures |
+| Severity | 2 |
+| Description | Issued tokens carried no `exp` claim, so any leaked token remained valid indefinitely. |
+| Images | Evidence below |
+| Corrections | `expiresIn: '1h'` + HS256 pinned on verify (Peer 1, commit `10e3e0a`). |
+
+```
+JWT keys = name,email,roles,id,iat | exp = MISSING | after fix -> exp present
+```
+
+_Additional findings: `GET /api/franchise?limit=abc` returned a 500 SQL error (A03:2021, sev 2, fixed `10e3e0a`), and `/api/docs` still publishes the DB hostname with permissive CORS (A05:2021, sev 1). Stack traces were present on 12-07 and removed by Peer 1's 12-08 fix. An attempted privilege escalation via `roles:[{"role":"admin"}]` at registration was blocked — the server forced `diner` (severity 0, successful defence)._
 
 ---
 
 ## Combined summary of learnings
 
-The same OWASP classes dominated both deployments, which makes sense — they share the
-JWT Pizza codebase, so a flaw in one is almost always present in the other. Across the
-ten attacks, the recurring themes were:
+Three lessons stood out when we compared notes:
 
-- **Insecure Design / Broken Access Control (the order endpoint).** `POST /api/order`
-  trusts the client-supplied `price`. On both sites a diner could order for `$0` or even
-  a negative total and still receive a valid factory pizza JWT. This was the most
-  impactful and most reproducible finding — the server should price every line item from
-  the menu by `menuId` and compute the total itself, treating the client `price` as
-  untrusted input. It was surprising how completely the backend deferred to the client.
-- **Cryptographic Failures (the auth token).** The session JWT is signed with the
-  symmetric `HS256` algorithm and its payload (email, id, roles) is only Base64-encoded,
-  not encrypted. The entire authorization model therefore rests on one shared secret, so
-  any leak of `JWT_SECRET` collapses straight into full admin impersonation.
-- **Software & Data Integrity Failures (CI/CD).** On Peer 1's deployment the deploy
-  pipeline copied `config.js` into a publicly downloadable build artifact, leaking both
-  `JWT_SECRET` and `FACTORY_API_KEY`. This connects the two findings above: the CI leak is
-  what turns the "readable JWT" from a design smell into a practical admin takeover. The
-  biggest lesson was that a pipeline misconfiguration can be more dangerous than any
-  single code bug.
-- **Security Misconfiguration (information disclosure).** Both services returned verbose
-  `500` errors leaking the `mysql2` data layer; Peer 1's also returned full stack traces
-  with `/usr/src/app` file paths, and Peer 2 left `/api/docs` open, publishing the entire
-  endpoint map including the privileged `/api/chaos` routes.
+- **Both forks shipped the same flaws.** Same authorization gaps, the same interpolated `UPDATE`, the same uncast `limit`, the same permissive CORS. The forks share the JWT Pizza codebase, so a flaw in one is almost always present in the other — a shared pre-deployment security checklist would have caught all of them in one pass.
+- **The tests encoded the bugs.** The unauthenticated franchise delete passed CI because the unit test asserted `200` without a token. Security tests must assert *denial*, not just the happy path.
+- **Default credentials outrank exploits.** Peer 1's `a@jwt.com` / `admin` was more dangerous than every injection finding combined, because it needed no exploit and no prior account.
 
-**What was hardened (Peer 1):** removed `config.js` from the `dist` build, deleted the
-leaked workflow artifacts, and rotated both `JWT_SECRET` and `FACTORY_API_KEY`.
+By OWASP class, the recurring themes were Broken Access Control (unauthenticated franchise delete, client-trusted order price), Injection (interpolated `UPDATE`, uncast `limit`), Cryptographic/Authentication Failures (readable HS256 tokens with no expiry), and Security Misconfiguration (stack traces, open `/api/docs`, permissive CORS).
 
-**What we would prioritize next:** (1) server-side price/total validation on `/api/order`
-— this is the highest-value fix and closes two findings at once; (2) a global error
-handler that logs details server-side but returns a generic message in production; and
-(3) gating or disabling `/api/docs` in production. Longer term, moving auth to asymmetric
-signing (RS256) would keep the signing key off every verifying service.
+**What Peer 1 (Christopher) hardened.** CI leak: removed `config.js` from the `dist` build, deleted the leaked artifacts, rotated `JWT_SECRET` and `FACTORY_API_KEY`. Order pricing: server now looks up each item's price by `menuId` and ignores the client price (2026-12-08). Error handler: stack traces no longer returned to clients (2026-12-08). Peer-reported fixes (commit `10e3e0a`, 2026-12-09): parameterized the `UPDATE user` query, clamped pagination, added auth + admin role to franchise delete, added `expiresIn: '1h'` with HS256 pinned on verify, added login throttling (429 after 10 failures), removed the default admin password from the seed, and rotated the live admin credential. All verified live against version `20261209.172630`.
 
-### Peer star rating
+**What Peer 2 (Aaron) hardened.** Fixed all five of his self-attack findings plus the `/api/docs`/CORS disclosure in commit `7f843aa`.
 
-**Aaron Earl — ⭐⭐⭐⭐.** He responded and provided his URL (site available for attack),
-and he **did attack Peer 1's deployment** — confirmed in Peer 1's Grafana telemetry on
-2026-12-07 (14:16–14:31 UTC), a pentest run that triggered the "Active users" alert at
-14:31 UTC (see the "Aaron → Chris" section above). The fifth star ("significant effort to
-both harden their website and attack yours") is not met: all five of Peer 1's peer attacks
-succeeded against Aaron's deployment, so his site was not hardened. Aaron also did not
-submit his own half of the joint report before the submission deadline.
+**Still open / next:** migrate auth from symmetric `HS256` to asymmetric `RS256` so the signing key never leaves the server, and lock down `/api/docs` (DB hostname + CORS) on both deployments.
+
+---
+
+## Star rating (agreed, applied in the factory)
+
+**Aaron Earl — ⭐⭐⭐⭐⭐.** Coordination was scheduled and held, his site was available, and he **both attacked Peer 1's deployment** (five documented findings, independently corroborated in Peer 1's telemetry by the "Active users" alert at 14:31 UTC on 2026-12-07) **and made a significant effort to harden his own** — all five self-attack findings plus the `/api/docs`/CORS disclosure fixed in commit `7f843aa`. Meets every tier of the scale.
