@@ -327,20 +327,20 @@ header {"alg":"HS256"} | payload email/roles/id readable
 price:-5 -> 200, order 382, total -$5.00
 ```
 
-### 4. Open API documentation / endpoint enumeration
+### 4. No rate limiting on order creation → factory quota abuse
 
 | Item | Result |
 | --- | --- |
-| Date | 2026-12-07 |
+| Date | 2026-12-09 |
 | Target | pizza-service.pizzeriaaaronearl.click |
-| Classification | A05:2021 Security Misconfiguration |
-| Severity | 1 |
-| Description | `/api/docs` is public and returns the full endpoint map, including the admin/ops `/api/chaos` (POST/DELETE) routes — a free blueprint of the attack surface with no auth. |
+| Classification | A04:2021 Insecure Design (CWE-770 Resource Exhaustion) |
+| Severity | 2 |
+| Description | `POST /api/order` has no per-user or per-IP throttle. Twelve orders submitted back-to-back were all accepted (`200`), each issuing a real factory `jwt`. Chained with the client-controlled price (attack 1), an attacker scripts unlimited `$0` orders — draining the vendor's pizza-factory quota and inflating cost, needing nothing beyond a free diner login. |
 | Images | Evidence below |
-| Corrections | Gate `/api/docs` behind auth or disable in production. (Aaron to fix.) |
+| Corrections | Rate-limit order creation per user/IP and reject non-positive server-computed totals (ties to attack 1). (Aaron to fix.) |
 
 ```
-GET /api/docs -> 200, full endpoint list incl. /api/chaos POST/DELETE
+12x POST /api/order price:0 -> 200 x12, no 429; each returns a factory jwt
 ```
 
 ### 5. Verbose DB error on malformed input
