@@ -135,7 +135,7 @@ price:0 -> 200, order 1853, total $0.00, factory jwt issued | after fix -> 200 b
 price:-0.05 -> 200, order 1854, total -$0.05 | after fix -> price forced to 0.0042
 ```
 
-### 3. Forgeable HS256 auth token / readable claims
+### 3. Login token signed with one shared secret, and its contents are readable
 
 | Item | Result |
 | --- | --- |
@@ -143,9 +143,9 @@ price:-0.05 -> 200, order 1854, total -$0.05 | after fix -> price forced to 0.00
 | Target | pizza-service.geniuses.click |
 | Classification | A02:2021 Cryptographic Failures (CWE-347) |
 | Severity | 3 |
-| Description | Decoded the diner JWT in Burp Decoder: header `alg: HS256` (symmetric), payload Base64 (signed, not encrypted) exposing `email`, `id`, `roles`. Integrity rests entirely on `JWT_SECRET`; anyone with the secret can forge `roles:[{"role":"admin"}]` for full admin takeover. |
+| Description | The login token is protected by a single shared secret key — the same secret both creates and checks every token. Anyone who ever gets a copy of that secret can mint their own valid token that claims admin and take over any account. The token's contents are only encoded, not encrypted, so decoding it exposes the user's email, id, and role in plain view. |
 | Images | Evidence below |
-| Corrections | Prefer asymmetric signing (RS256) so the key never leaves the server; short TTLs; never expose the secret (see attack 4). HS256 pinned on verify 2026-12-09; RS256 migration still open. |
+| Corrections | Switch to a public/private key pair so the signing key never has to be shared or leave the server; keep token lifetimes short; never let the secret get exposed (see attack 4). The key-pair switch is still to do. |
 
 ```
 header {"alg":"HS256"} | payload keys = name,email,roles,id,iat (no exp)
@@ -295,7 +295,7 @@ Target: `pizza-service.pizzeriaaaronearl.click`. Run 2026-12-07 with a throwaway
 price:0 -> 200, order 381, total $0.00, factory jwt issued
 ```
 
-### 2. Forgeable HS256 token / readable claims
+### 2. Login token signed with one shared secret, and its contents are readable
 
 | Item | Result |
 | --- | --- |
@@ -303,9 +303,9 @@ price:0 -> 200, order 381, total $0.00, factory jwt issued
 | Target | pizza-service.pizzeriaaaronearl.click |
 | Classification | A02:2021 Cryptographic Failures (CWE-347) |
 | Severity | 3 |
-| Description | Header `alg:HS256` (symmetric); payload Base64 exposing `email`, `id`, `roles`. Integrity depends entirely on `JWT_SECRET` secrecy. |
+| Description | The login token is protected by a single shared secret key that both creates and checks every token. Anyone who gets that one secret can mint a valid admin token. The contents are only encoded, not encrypted, so decoding the token reveals the user's email, id, and role. |
 | Images | Evidence below |
-| Corrections | Asymmetric signing (RS256); short TTLs. (Aaron to fix.) |
+| Corrections | Move to a public/private key pair so the signing key never leaves the server; keep token lifetimes short. (Aaron to fix.) |
 
 ```
 header {"alg":"HS256"} | payload email/roles/id readable
@@ -369,6 +369,6 @@ Three lessons stood out when we compared notes:
 - **The tests encoded the bugs.** The unauthenticated franchise delete passed CI because the unit test asserted `200` without a token. Security tests must assert denial, not just the happy path.
 - **Default credentials outrank exploits.** Christopher's `admin`/`admin` was more dangerous than every injection finding combined, because it needed no exploit and no account.
 
-Both of us then fixed every finding against our own site: Aaron's corrections are in commit `7f843aa`, and Christopher's in commit `10e3e0a` (verified live). The one item still open on both deployments is migrating auth from `HS256` to `RS256` and locking down the public `/api/docs`.
+Both of us then fixed every finding against our own site: Aaron's corrections are in commit `7f843aa`, and Christopher's in commit `10e3e0a` (verified live). The one item still open on both deployments is moving the login token from a single shared secret to a public/private key pair, and locking down the public API docs page.
 
 Star rating (applied in the factory): **Aaron Earl — ⭐⭐⭐⭐⭐** for attacking Christopher's site and hardening his own.
