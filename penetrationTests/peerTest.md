@@ -11,6 +11,20 @@ Self: 2026-12-05 · Peer: 2026-12-07, retested 2026-12-08
 
 ---
 
+## Summary of Learnings
+
+Three lessons stood out when we compared notes:
+
+- **Both forks shipped the same flaws.** Same authorization gap, same interpolated `UPDATE`, same uncast `limit`, same permissive CORS. A shared pre-deployment checklist would have caught all of them in one pass.
+- **The tests encoded the bugs.** The unauthenticated franchise delete passed CI because the unit test asserted `200` without a token. Security tests must assert denial, not just the happy path.
+- **Default credentials outrank exploits.** Christopher's `admin`/`admin` was more dangerous than every injection finding combined, because it needed no exploit and no account.
+
+Both of us then fixed every finding against our own site: Aaron's corrections are in commit `7f843aa`, and Christopher's in commit `10e3e0a` (verified live). The one item still open on both deployments is moving the login token from a single shared secret to a public/private key pair, and locking down the public API docs page.
+
+Star rating (applied in the factory): **Aaron Earl — ⭐⭐⭐⭐⭐** for attacking Christopher's site and hardening his own.
+
+---
+
 ## Self attacks — Aaron Earl
 
 Target: `pizza-service.pizzeriaaaronearl.click`
@@ -103,7 +117,23 @@ _Additional finding (fixed): `/api/docs` exposed the RDS hostname, error bodies 
 
 Target: `pizza-service.geniuses.click`
 
-### 1. Client-controlled price → free pizza
+### 1. Credentials exposed via CI/CD artifacts
+
+| Item | Result |
+| --- | --- |
+| Date | 2026-12-05 (artifacts dated 2026-10-29) |
+| Target | GitHub Actions artifacts, `chrishatch03/jwt-pizza-service` (public) |
+| Classification | A08:2021 Software and Data Integrity Failures (CWE-798) |
+| Severity | 3 |
+| Description | A deploy step (`cp -r src/* dist`) shipped the live `config.js` into publicly downloadable workflow artifacts, exposing `JWT_SECRET` and `FACTORY_API_KEY`. With the secret an attacker forges admin tokens (attack 4); with the factory key they call the pizza factory directly as this vendor. |
+| Images | Evidence below |
+| Corrections | Removed `config.js` from the `dist` build, deleted the five leaked artifacts, rotated both `JWT_SECRET` and `FACTORY_API_KEY`. Completed. |
+
+```
+unzip dist-artifact.zip -> dist/config.js with JWT_SECRET + FACTORY_API_KEY present
+```
+
+### 2. Client-controlled price → free pizza
 
 | Item | Result |
 | --- | --- |
@@ -119,7 +149,7 @@ Target: `pizza-service.geniuses.click`
 price:0 -> 200, order 1853, total $0.00, factory jwt issued | after fix -> 200 but price forced to 0.0042
 ```
 
-### 2. Negative price accepted → self-credit
+### 3. Negative price accepted → self-credit
 
 | Item | Result |
 | --- | --- |
@@ -127,7 +157,7 @@ price:0 -> 200, order 1853, total $0.00, factory jwt issued | after fix -> 200 b
 | Target | pizza-service.geniuses.click |
 | Classification | A04:2021 Insecure Design (business logic, CWE-602) |
 | Severity | 2 |
-| Description | Escalation of attack 1: set `price` to `-0.05`. Server returned `200 OK` and accepted the order. No sign / lower-bound check on the total. |
+| Description | Escalation of attack 2: set `price` to `-0.05`. Server returned `200 OK` and accepted the order. No sign / lower-bound check on the total. |
 | Images | Evidence below |
 | Corrections | Same server-side price lookup; computed total must be strictly positive. Fixed 2026-12-08. |
 
@@ -135,7 +165,7 @@ price:0 -> 200, order 1853, total $0.00, factory jwt issued | after fix -> 200 b
 price:-0.05 -> 200, order 1854, total -$0.05 | after fix -> price forced to 0.0042
 ```
 
-### 3. Login token signed with one shared secret, and its contents are readable
+### 4. Login token signed with one shared secret, and its contents are readable
 
 | Item | Result |
 | --- | --- |
@@ -145,26 +175,10 @@ price:-0.05 -> 200, order 1854, total -$0.05 | after fix -> price forced to 0.00
 | Severity | 3 |
 | Description | The login token is protected by a single shared secret key — the same secret both creates and checks every token. Anyone who ever gets a copy of that secret can mint their own valid token that claims admin and take over any account. The token's contents are only encoded, not encrypted, so decoding it exposes the user's email, id, and role in plain view. |
 | Images | Evidence below |
-| Corrections | Switch to a public/private key pair so the signing key never has to be shared or leave the server; keep token lifetimes short; never let the secret get exposed (see attack 4). The key-pair switch is still to do. |
+| Corrections | Switch to a public/private key pair so the signing key never has to be shared or leave the server; keep token lifetimes short; never let the secret get exposed (see attack 1). The key-pair switch is still to do. |
 
 ```
 header {"alg":"HS256"} | payload keys = name,email,roles,id,iat (no exp)
-```
-
-### 4. Credentials exposed via CI/CD artifacts
-
-| Item | Result |
-| --- | --- |
-| Date | 2026-12-05 (artifacts dated 2026-10-29) |
-| Target | GitHub Actions artifacts, `chrishatch03/jwt-pizza-service` (public) |
-| Classification | A08:2021 Software and Data Integrity Failures (CWE-798) |
-| Severity | 3 |
-| Description | A deploy step (`cp -r src/* dist`) shipped the live `config.js` into publicly downloadable workflow artifacts, exposing `JWT_SECRET` and `FACTORY_API_KEY`. With the secret an attacker forges admin tokens (attack 3); with the factory key they call the pizza factory directly as this vendor. |
-| Images | Evidence below |
-| Corrections | Removed `config.js` from the `dist` build, deleted the five leaked artifacts, rotated both `JWT_SECRET` and `FACTORY_API_KEY`. Completed. |
-
-```
-unzip dist-artifact.zip -> dist/config.js with JWT_SECRET + FACTORY_API_KEY present
 ```
 
 ### 5. Verbose error / stack-trace leakage
@@ -358,17 +372,3 @@ price:-5 -> 200, order 382, total -$5.00
 ```
 POST {} -> 500 "Bind parameters must not contain undefined..."
 ```
-
----
-
-## Combined summary of learnings
-
-Three lessons stood out when we compared notes:
-
-- **Both forks shipped the same flaws.** Same authorization gap, same interpolated `UPDATE`, same uncast `limit`, same permissive CORS. A shared pre-deployment checklist would have caught all of them in one pass.
-- **The tests encoded the bugs.** The unauthenticated franchise delete passed CI because the unit test asserted `200` without a token. Security tests must assert denial, not just the happy path.
-- **Default credentials outrank exploits.** Christopher's `admin`/`admin` was more dangerous than every injection finding combined, because it needed no exploit and no account.
-
-Both of us then fixed every finding against our own site: Aaron's corrections are in commit `7f843aa`, and Christopher's in commit `10e3e0a` (verified live). The one item still open on both deployments is moving the login token from a single shared secret to a public/private key pair, and locking down the public API docs page.
-
-Star rating (applied in the factory): **Aaron Earl — ⭐⭐⭐⭐⭐** for attacking Christopher's site and hardening his own.
