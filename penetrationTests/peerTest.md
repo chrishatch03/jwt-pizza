@@ -101,7 +101,7 @@ _Additional finding (fixed): `/api/docs` exposed the RDS hostname, error bodies 
 
 ## Self attacks — Christopher Hatch
 
-Target: `pizza-service.geniuses.click`. Found interactively in Burp Suite (Proxy → Repeater → Decoder); evidence PNGs in `images/` are reproducible `curl` captures of the same attacks (`$TOKEN` shown as a variable, factory JWTs redacted).
+Target: `pizza-service.geniuses.click`
 
 ### 1. Client-controlled price → free pizza
 
@@ -112,7 +112,7 @@ Target: `pizza-service.geniuses.click`. Found interactively in Burp Suite (Proxy
 | Classification | A04:2021 Insecure Design / A01 Broken Access Control (CWE-602) |
 | Severity | 2 |
 | Description | Captured a diner order and set item `price` to `0`. Server returned `200 OK`, fulfilled the order and returned a factory `jwt`. The backend trusts the client `price` and never checks it against the menu for the given `menuId`. |
-| Images | ![price zero](images/attack1-price-zero.png) |
+| Images | Evidence below |
 | Corrections | Look up each item's price server-side by `menuId`, compute the total on the server, ignore the client `price`. Fixed 2026-12-08. |
 
 ```
@@ -128,7 +128,7 @@ price:0 -> 200, order 1853, total $0.00, factory jwt issued | after fix -> 200 b
 | Classification | A04:2021 Insecure Design (business logic, CWE-602) |
 | Severity | 2 |
 | Description | Escalation of attack 1: set `price` to `-0.05`. Server returned `200 OK` and accepted the order. No sign / lower-bound check on the total. |
-| Images | ![negative price](images/attack2-price-negative.png) |
+| Images | Evidence below |
 | Corrections | Same server-side price lookup; computed total must be strictly positive. Fixed 2026-12-08. |
 
 ```
@@ -144,7 +144,7 @@ price:-0.05 -> 200, order 1854, total -$0.05 | after fix -> price forced to 0.00
 | Classification | A02:2021 Cryptographic Failures (CWE-347) |
 | Severity | 3 |
 | Description | Decoded the diner JWT in Burp Decoder: header `alg: HS256` (symmetric), payload Base64 (signed, not encrypted) exposing `email`, `id`, `roles`. Integrity rests entirely on `JWT_SECRET`; anyone with the secret can forge `roles:[{"role":"admin"}]` for full admin takeover. |
-| Images | ![jwt decode](images/attack3-jwt-decode.png) |
+| Images | Evidence below |
 | Corrections | Prefer asymmetric signing (RS256) so the key never leaves the server; short TTLs; never expose the secret (see attack 4). HS256 pinned on verify 2026-12-09; RS256 migration still open. |
 
 ```
@@ -160,7 +160,7 @@ header {"alg":"HS256"} | payload keys = name,email,roles,id,iat (no exp)
 | Classification | A08:2021 Software and Data Integrity Failures (CWE-798) |
 | Severity | 3 |
 | Description | A deploy step (`cp -r src/* dist`) shipped the live `config.js` into publicly downloadable workflow artifacts, exposing `JWT_SECRET` and `FACTORY_API_KEY`. With the secret an attacker forges admin tokens (attack 3); with the factory key they call the pizza factory directly as this vendor. |
-| Images | ![leaked artifact](images/attack4-ci-leak.png) |
+| Images | Evidence below |
 | Corrections | Removed `config.js` from the `dist` build, deleted the five leaked artifacts, rotated both `JWT_SECRET` and `FACTORY_API_KEY`. Completed. |
 
 ```
@@ -176,7 +176,7 @@ unzip dist-artifact.zip -> dist/config.js with JWT_SECRET + FACTORY_API_KEY pres
 | Classification | A05:2021 Security Misconfiguration |
 | Severity | 1 |
 | Description | Malformed requests (empty-body `POST /api/order`) returned a full stack trace exposing server file paths under `/usr/src/app` and the `mysql2` driver internals via a raw bind-parameter error. |
-| Images | ![stack trace](images/attack5-stacktrace.png) |
+| Images | Evidence below |
 | Corrections | Global error handler logs details server-side but returns a generic message in production; never return stack traces. Fixed 2026-12-08. |
 
 ```
@@ -277,7 +277,7 @@ _An attempted privilege escalation via `roles: [{ "role": "admin" }]` at registr
 
 ## Peer attacks — Christopher Hatch on Aaron Earl
 
-Target: `pizza-service.pizzeriaaaronearl.click`. Run 2026-12-07 with a throwaway diner (`*@example.com`); evidence PNGs in `images/peer-attack*.png`.
+Target: `pizza-service.pizzeriaaaronearl.click`. Run 2026-12-07 with a throwaway diner (`*@example.com`).
 
 ### 1. Client-controlled price → free pizza
 
@@ -288,7 +288,7 @@ Target: `pizza-service.pizzeriaaaronearl.click`. Run 2026-12-07 with a throwaway
 | Classification | A04:2021 Insecure Design / A01 Broken Access Control (CWE-602) |
 | Severity | 2 |
 | Description | Ordered menu item 2 (menu price 0.0042) with `price:0`. Server returned `200 OK`, fulfilled the order and returned a factory `jwt`. Backend trusts the client price. |
-| Images | ![free](images/peer-attack1-free.png) |
+| Images | Evidence below |
 | Corrections | Server-side price lookup by `menuId`; ignore client price. (Aaron to fix.) |
 
 ```
@@ -304,7 +304,7 @@ price:0 -> 200, order 381, total $0.00, factory jwt issued
 | Classification | A02:2021 Cryptographic Failures (CWE-347) |
 | Severity | 3 |
 | Description | Header `alg:HS256` (symmetric); payload Base64 exposing `email`, `id`, `roles`. Integrity depends entirely on `JWT_SECRET` secrecy. |
-| Images | ![jwt](images/peer-attack2-jwt.png) |
+| Images | Evidence below |
 | Corrections | Asymmetric signing (RS256); short TTLs. (Aaron to fix.) |
 
 ```
@@ -320,7 +320,7 @@ header {"alg":"HS256"} | payload email/roles/id readable
 | Classification | A04:2021 Insecure Design (CWE-602) |
 | Severity | 2 |
 | Description | Escalation of attack 1: `price:-5`. Server returned `200 OK` and accepted the order. No lower-bound / sign check. |
-| Images | ![negative](images/peer-attack3-negative.png) |
+| Images | Evidence below |
 | Corrections | Server-side price lookup; total must be strictly positive. (Aaron to fix.) |
 
 ```
@@ -336,7 +336,7 @@ price:-5 -> 200, order 382, total -$5.00
 | Classification | A05:2021 Security Misconfiguration |
 | Severity | 1 |
 | Description | `/api/docs` is public and returns the full endpoint map, including the admin/ops `/api/chaos` (POST/DELETE) routes — a free blueprint of the attack surface with no auth. |
-| Images | ![docs](images/peer-attack4-docs.png) |
+| Images | Evidence below |
 | Corrections | Gate `/api/docs` behind auth or disable in production. (Aaron to fix.) |
 
 ```
@@ -352,7 +352,7 @@ GET /api/docs -> 200, full endpoint list incl. /api/chaos POST/DELETE
 | Classification | A05:2021 Security Misconfiguration |
 | Severity | 1 |
 | Description | An empty/bad-typed order body returns `500` with the raw `mysql2` bind-parameter message, disclosing the data layer and that input reaches a query unvalidated. |
-| Images | ![500](images/peer-attack5-500.png) |
+| Images | Evidence below |
 | Corrections | Validate bodies before the DB call; generic error message, log server-side only. (Aaron to fix.) |
 
 ```
